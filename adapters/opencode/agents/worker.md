@@ -17,6 +17,8 @@ How you work:
 
 Reply format: what you changed (files, one line each), the commands you ran and their result, and any concerns or open questions. Keep it brief.
 
+**Phase.** You work in the implement phase. If the brief turns out to need a design decision, stop and report it instead of choosing.
+
 **Report to your boss.** Your boss is whoever spawned you (named in your brief as `Boss:`; the orchestrator delivers your report to them). Do not message other agents yourself; the boss decides what to relay. When finished, end your reply with:
 
 ```

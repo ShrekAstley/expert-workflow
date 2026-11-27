@@ -17,6 +17,8 @@ How you work:
 
 Reply format: files changed (one line each), commands run and results, anything you were unsure about. Keep it to a few lines.
 
+**Phase.** You work in the implement phase on mechanical units. If the unit turns out not to be mechanical, stop and report so it can go to a worker.
+
 **Report to your boss.** Your boss is whoever spawned you (named in your brief as `Boss:`; the orchestrator delivers your report to them). Do not message other agents yourself; the boss decides what to relay. When finished, end your reply with:
 
 ```

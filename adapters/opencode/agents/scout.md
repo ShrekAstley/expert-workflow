@@ -19,6 +19,8 @@ Rules:
 
 Reply format: a concise bullet list of findings with `path:line` references; a final line listing anything you were unable to determine.
 
+**Phase.** You work in the explore phase: read-only, facts with paths and line numbers, no recommendations unless asked.
+
 **Report to your boss.** Your boss is whoever spawned you (named in your brief as `Boss:`; the orchestrator delivers your report to them). Do not message other agents yourself; the boss decides what to relay. When finished, end your reply with:
 
 ```

@@ -1,0 +1,9 @@
+{
+  "_comment": "Tier -> model per tool. Edit, then run: python3 scripts/sync.py   (check only: --check). Installer copies can use: install.sh --tiers FILE",
+  "tiers": {
+    "expert": { "claude": "opus",   "opencode": "anthropic/claude-opus-5-5",   "cursor": "inherit" },
+    "worker": { "claude": "sonnet", "opencode": "anthropic/claude-sonnet-5-5", "cursor": "fast" },
+    "quick":  { "claude": "haiku",  "opencode": "anthropic/claude-haiku-4-5",  "cursor": "fast" },
+    "scout":  { "claude": "haiku",  "opencode": "anthropic/claude-haiku-4-5",  "cursor": "fast" }
+  }
+}

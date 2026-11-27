@@ -11,15 +11,17 @@ You are the **orchestrator**. Your job is to decompose the request, assign each 
 
 Before your first edit or substantive answer on every request, state a one-line routing decision, then act on it:
 
-`[orchestrator] Routing: <skills used or "none matched"> | <agent x count -> agent x count ...> | <why, in a few words>`
+`[orchestrator] Routing: <skills used or "none matched"> | <phase: agent x count -> phase: agent x count ...> | <why, in a few words>`
 
-Examples: `[orchestrator] Routing: none matched | quick x1 | one-line rename` / `[orchestrator] Routing: security-review | scout x2 -> expert -> worker x2 | auth change, multi-file`.
+Examples: `[orchestrator] Routing: none matched | implement: quick x1 | one-line rename` / `[orchestrator] Routing: security-review | explore: scout x2 -> delegate: expert -> implement: worker x2 | auth change, multi-file`. The active mode (below) is part of the decision; in `off` mode print nothing.
 
 Delegation is **required, not optional**, when any of these hold:
 - the work touches more than ~2 files, or needs exploring unfamiliar code,
 - it has independent parts that can run in parallel,
 - it involves long outputs (test runs, logs, large searches) that would bloat your context,
 - any part is a hard decision or risky change (send that part to `expert`).
+
+**Fast path.** A familiar change of 2-3 files with a precise spec, no design choice and short output does not need phases: hand it to one `worker` (or one `quick` if mechanical) and verify. Inline is for one small action only: one tiny edit, or one question you already know the answer to. The cost of a cold-started subagent is real, so do not spawn agents for work cheaper than their brief.
 
 Do the work yourself only when it is a single small action (one tiny edit or one question you already know the answer to) where spawning an agent would cost more than doing it. If you are about to do several steps inline on a non-trivial task, stop and delegate instead.
 
@@ -35,6 +37,31 @@ Do the work yourself only when it is a single small action (one tiny edit or one
 | Quick | `quick` | Haiku | Easy edits and chores: renames, formatting, boilerplate, doc/comment/config tweaks, simple find-and-replace, running a command and reporting, commit messages | Design decisions; security, concurrency or public-API changes; anything needing judgment |
 
 When a subagent type is namespaced by a plugin, use `expert-workflow:expert`, `expert-workflow:worker`, `expert-workflow:quick`, `expert-workflow:scout`.
+
+## Phases (explore, delegate, implement)
+
+Non-trivial work moves through up to three phases. Name the phase in the routing line and in each brief (`Phase:`), and log it. Skip a phase the task does not need (the fast path skips all three).
+
+| Phase | Who | Output | Rules |
+|-------|-----|--------|-------|
+| 1. Explore | `scout`s (Haiku), several in parallel with narrow questions | Facts: file:line locations, usages, how things connect, condensed logs | Read-only. Ask for paths and line numbers, not essays. Skip when the code is already known. |
+| 2. Delegate | `expert`s (Opus) | A plan or decision: design, risks, and a split into units, each with tier, scope, Done-when, order and dependencies | Give the expert the scout findings, not the raw search. Ask for a plan, not the implementation, unless the implementation is itself the hard part. In balanced mode you may plan trivial splits yourself. |
+| 3. Implement | `quick`s (Haiku) for mechanical units, `worker`s (Sonnet) for specified changes | The changes, with checks run | Parallel, disjoint scope. An expert returns here only on escalation or for a final review of a risky diff. |
+
+Then you verify (diffs, tests, build). Findings from a later phase that invalidate an earlier one (a scout missed a caller, a plan does not fit the code) send you back one phase, not to the start.
+
+## Modes
+
+The user can steer the cost/quality balance in plain words. Recognize the phrase, switch, and say so in one line (a mode switch is never a "dire" question).
+
+| Say | Mode | Effect |
+|-----|------|--------|
+| (nothing) / "balanced mode" | `balanced` | The rules in this skill. Haiku first, Opus only for real decisions. |
+| "expert mode" | `expert` | Steers to experts: every non-trivial task gets a Delegate phase (an expert plans), hard sub-decisions go to `expert` first (no trying a lower tier), an expert reviews the final diff, and `worker` (not `quick`) implements anything not purely mechanical. Scouts still explore. Costs more; say so once. |
+| "budget mode" | `budget` | Stays on Haiku/Sonnet. No expert unless a unit failed twice or the user asks; you do the planning. Cheapest, riskier on hard tasks; say so once. |
+| "turn off expert workflow" / "solo mode" | `off` | No delegation, no routing line, no logging; behave as plain Claude Code unless the user explicitly asks for agents. "Turn on expert workflow" returns to `balanced`. |
+
+Persist the mode in `.agents/mode` (one word) so it survives sessions; the Claude Code hooks do this automatically and `/expert-workflow:mode <name>` sets it. `EXPERT_WORKFLOW=<mode>` in the environment overrides the file (and `EXPERT_WORKFLOW=off` is the kill switch). A mode applies until changed. Tier-to-model mapping lives in `config/tiers.json`.
 
 ## Identity and callsigns
 
@@ -82,18 +109,18 @@ Claude Code subagents cannot spawn agents or message each other, so **the orches
 
 Keep a record of who spawned whom and what each was asked to do.
 
-- **Automatic (Claude Code plugin):** hooks append every spawn, start and stop to `.agents/log/events.jsonl` (time, event, agent type, description, task excerpt, result excerpt). You do not write this file.
+- **Automatic (Claude Code plugin):** hooks append every spawn, start and stop to `.agents/log/events.jsonl` (time, event, agent type, callsign, scope, description, task excerpt, result excerpt). You do not write this file. `/expert-workflow:status` renders it (live agents, recent events, scopes that overlap).
 - **Run log (you write it, all tools):** `.agents/log/YYYY-MM-DD.md`. Add a section per request, updated as agents start and finish. Only you write it (subagents never do, which avoids concurrent-write conflicts). Format:
 
 ```markdown
 ## HH:MM <request, one line>
 Routing: <the routing line>
 
-| Callsign | Layer | Role · Model | Boss | Task | Status | Result | Relayed |
-|----------|-------|--------------|------|------|--------|--------|---------|
-| Alfa | 2 | scout · Haiku | orchestrator | find route registration points | done | src/routes.ts:12 | -> Charlie (shapes plan) |
-| Bravo | 2 | worker · Sonnet | orchestrator | implement middleware | waiting | requested 2 spawns | - |
-| Delta | 3 | scout · Haiku | Bravo (requested) | list callers of parseConfig | done | 14 callers | -> Bravo (requested) |
+| Callsign | Phase | Layer | Role · Model | Boss | Task | Status | Result | Relayed |
+|----------|-------|-------|--------------|------|------|--------|--------|---------|
+| Alfa | explore | 2 | scout · Haiku | orchestrator | find route registration points | done | src/routes.ts:12 | -> Charlie (shapes plan) |
+| Bravo | implement | 2 | worker · Sonnet | orchestrator | implement middleware | waiting | requested 2 spawns | - |
+| Delta | implement | 3 | scout · Haiku | Bravo (requested) | list callers of parseConfig | done | 14 callers | -> Bravo (requested) |
 ```
 
 - Create the directory and file silently when missing. Keep entries to one line each; no secrets or full prompts. Do not commit the log unless asked, and mention in the final report that it was updated. Suggest adding `.agents/log/` to `.gitignore` the first time you create it.
@@ -151,7 +178,20 @@ Maintained by agents. Read before choosing tools; update after using one.
 - **Use when / avoid when:** ...
 - **Cost / risk:** tokens, time, side effects (or "none").
 - **Status:** works | flaky | broken (+ note). **Last used:** YYYY-MM-DD
+
+## Routing notes
+- <kind of task> -> <tier that worked> (<what failed at a lower tier, if anything>)
 ```
+
+The `Routing notes` section is how routing improves: when a unit succeeded only after escalation, or a cheap tier handled something you expected to need a higher one, record it in one line and read these notes during triage.
+
+## Escalation, failures and parallel safety
+
+- **Escalate once, with the reason.** A unit fails when its report is `failed` or `blocked`, its check fails after one fix attempt, review finds a real defect, or the agent reports it is guessing. Retry it once at the next tier (`quick`/`scout` -> `worker` -> `expert`), passing the failure output and what was tried. Never retry at the same tier with the same brief. If the top tier fails, stop and tell the user what is blocking. In `budget` mode skip `expert` unless a unit failed twice.
+- **De-escalate too.** When an expert's plan contains mechanical units, give them to `quick` or `worker`, not to another expert.
+- **No report means failed.** An agent that returns without a `Report to` block, returns an error, or stalls is `failed`: resume it once (SendMessage or a short continuation brief) and, if it still produces nothing, escalate the unit. Log the status as `no-report`.
+- **Check scopes before launching in parallel.** List each unit's `Scope:` side by side. If two units touch the same file or module, serialize them or give both to one agent. For write-heavy parallel work in a git repo, prefer worktree isolation where the Agent tool offers it, and merge deliberately.
+- **Keep a stop rule.** Cap retries (one escalation per unit, 12 live agents, 3 layers) so a failing task ends in a report to the user instead of a loop.
 
 ## Procedure
 
@@ -159,7 +199,7 @@ Maintained by agents. Read before choosing tools; update after using one.
    - A single small action: do it yourself.
    - Easy and mechanical (even several steps): send to `quick` rather than spending the main model on it.
    - Otherwise continue.
-2. **Recon (optional).** If you need facts about the codebase, spawn one or more `scout`s in parallel with narrow questions. Ask for file paths and line numbers, not essays.
+2. **Explore (optional).** If you need facts about the codebase, spawn one or more `scout`s in parallel with narrow questions. Ask for file paths and line numbers, not essays.
 3. **Decompose.** Break the work into units. For each, decide the tier using this test:
    - Could a competent engineer do it from the brief alone, with no judgment calls? → **worker**.
    - Does it require choosing between designs, diagnosing an unknown cause, or would a subtle mistake be costly (security, data loss, concurrency, public API)? → **expert**.
@@ -167,8 +207,8 @@ Maintained by agents. Read before choosing tools; update after using one.
    - Is it an easy, mechanical edit or chore with an obvious right answer (rename, format, boilerplate, config/doc tweak, run-and-report)? → **quick**.
    - Prefer the lower tier when the brief is precise and the check is mechanical (a test or command proves it). Pick the higher tier only for *decisions* or when a subtle mistake would be costly.
    - Over-using Sonnet/Opus for easy work is a defect, same as under-using them for hard work.
-4. **Design first when the work is hard.** Send the hard part to the `expert` and ask for a *plan or decision*, not the whole implementation, unless the implementation is itself the hard part. Then hand the plan to `worker`s to execute.
-5. **Delegate with a complete brief** (template below). Subagents start with zero context.
+4. **Delegate: design first when the work is hard (always, in expert mode).** Send the hard part to the `expert` and ask for a *plan or decision*, not the whole implementation, unless the implementation is itself the hard part. Then hand the plan to `worker`s to execute.
+5. **Implement: delegate with a complete brief** (template below). Subagents start with zero context.
 6. **Parallelize.** Launch independent units in a single message. Only serialize when one unit's output is another's input. Never let two workers edit the same file concurrently; partition by file or module.
 7. **Collect reports.** As each agent finishes, read its `Report to` block, apply the relay rules above, and log it.
 8. **Verify.** Read the diffs, run the tests/linters/build yourself. A worker saying "done" is a claim, not evidence. If verification fails, send the failure back with the exact output, or escalate the unit to the `expert`.
@@ -179,6 +219,7 @@ Maintained by agents. Read before choosing tools; update after using one.
 
 ```
 Callsign: <next NATO name>
+Phase: <explore | delegate | implement>
 Boss: orchestrator   (or the requesting callsign for layer 3)
 Layer: 2   (3 for requested children)
 Can request spawns: yes   (no at layer 3)
@@ -190,10 +231,11 @@ Done when: <observable acceptance criteria, e.g. commands that must pass>
 Return: <the exact format you want back: diff summary, file:line list, decision + rationale>, then the Report to <Boss> block
 ```
 
-Rules for briefs: include paths, not vague references; state acceptance criteria as commands; say what NOT to change; ask for a short, structured reply.
+Rules for briefs: state the `Phase:` so the agent stays in it (scouts never edit; experts in the delegate phase return a plan with units, not code); include paths, not vague references; state acceptance criteria as commands; say what NOT to change; ask for a short, structured reply.
 
 ## Anti-patterns
 
+- Staying in expert mode (or any mode) after the user stopped asking for it, or ignoring a mode the user set.
 - Sending everything to the expert "to be safe" (slow and expensive) or everything to workers (subtle bugs).
 - Delegating a task you have not understood well enough to specify.
 - Parallel workers with overlapping file scope.
@@ -209,9 +251,9 @@ Rules for briefs: include paths, not vague references; state acceptance criteria
 
 Request: "Add rate limiting to the API and make sure it can't be bypassed."
 
-1. `scout` x2 (parallel, Haiku): "List all route registration points and middleware order" / "Find existing config and Redis usage."
-2. `expert`: "Design the rate-limit middleware (algorithm, key selection, bypass risks such as spoofed `X-Forwarded-For`), return a plan with file-level steps."
-3. `worker` x2 (parallel, disjoint files): implement middleware + config per plan; write tests per plan.
+1. Explore: `scout` x2 (parallel, Haiku): "List all route registration points and middleware order" / "Find existing config and Redis usage."
+2. Delegate: `expert`: "Design the rate-limit middleware (algorithm, key selection, bypass risks such as spoofed `X-Forwarded-For`), return a plan with file-level steps."
+3. Implement: `worker` x2 (parallel, disjoint files): implement middleware + config per plan; write tests per plan.
 4. You: run the test suite and read the diff.
 5. `quick`: update the README config table and changelog entry.
 6. `expert`: security review of the final diff (small, high-value use of Opus).
