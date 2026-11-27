@@ -1,0 +1,42 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Consistency (models, frontmatter, versions, hooks, policy drift)
+        run: python3 scripts/sync.py --check
+
+      - name: Shell lint
+        run: shellcheck -S warning install.sh hooks/*.sh
+
+      - name: Hook smoke tests
+        run: |
+          export CLAUDE_PROJECT_DIR="$(mktemp -d)"
+          echo '{"hook_event_name":"PreToolUse","tool_input":{"subagent_type":"worker","description":"d","prompt":"Callsign: Bravo\n- Scope: src/a.ts"}}' | hooks/log-agent-event.sh
+          echo '{"hook_event_name":"SubagentStart","agent_id":"a1","agent_type":"worker"}' | hooks/log-agent-event.sh
+          jq -e . "$CLAUDE_PROJECT_DIR/.agents/log/events.jsonl" >/dev/null
+          hooks/render-log.sh | grep -q 'Spawns: 1'
+          echo '{"prompt":"go to expert mode and do a big refactor of the auth module please"}' | hooks/inject.sh prompt | grep -q 'expert'
+          test "$(cat "$CLAUDE_PROJECT_DIR/.agents/mode")" = expert
+          hooks/set-mode.sh off && test -z "$(hooks/inject.sh policy)"
+          ! hooks/set-mode.sh bogus
+
+      - name: Installer smoke test (opencode + cursor, project scope)
+        run: |
+          d="$(mktemp -d)"; cd "$d"; printf '# rules\n' > AGENTS.md
+          bash "$GITHUB_WORKSPACE/install.sh" opencode --project --yes
+          bash "$GITHUB_WORKSPACE/install.sh" cursor --project --yes
+          test -f .opencode/agents/expert.md && test -f .cursor/rules/expert-workflow.mdc
+          bash "$GITHUB_WORKSPACE/install.sh" --uninstall opencode --project
+          bash "$GITHUB_WORKSPACE/install.sh" --uninstall cursor --project
+          test ! -f .opencode/agents/expert.md
+          grep -q '# rules' AGENTS.md
+
+      - name: Claude Code plugin validation
+        run: npx -y @anthropic-ai/claude-code@latest plugin validate .
